@@ -1,0 +1,71 @@
+### Email Accounts API Endpoints
+@baseUrl = http://localhost:3001/api
+@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtano1d2lucjAwMDA3ZGo2a3lhbW50eDIiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJpYXQiOjE3Njc0OTY3MjMsImV4cCI6MTc2ODEwMTUyM30.RPR52ADGjIL87TCin97eFUtGnM5bkqk-RFtcQV5Ge7s
+
+### Get All Email Accounts
+GET {{baseUrl}}/account/
+Authorization: Bearer {{token}}
+
+###
+
+### Add New Email Account
+POST {{baseUrl}}/account/
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "email": "soporte@waliex.com",
+  "displayName": "Soporte Waliex",
+  "imapHost": "mail.waliex.com",
+  "imapPort": 993,
+  "imapSecure": true,
+  "emailUser": "soporte@waliex.com",
+  "emailPass": "Soporte/walieX/20",
+  "smtpHost": "mail.waliex.com",
+  "smtpPort": 587,
+  "smtpSecure": true
+}
+
+###
+
+### Update Email Account (replace ACCOUNT_ID with actual account ID)
+PUT {{baseUrl}}/account/ACCOUNT_ID
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "displayName": "Updated Account Name",
+  "isActive": true
+}
+
+###
+
+### Delete Email Account (replace ACCOUNT_ID with actual account ID)
+DELETE {{baseUrl}}/account/ACCOUNT_ID
+Authorization: Bearer {{token}}
+
+###
+
+### Test Email Account Connection (replace ACCOUNT_ID with actual account ID)
+POST {{baseUrl}}/account/cmjryz9x00002750klb4o7m9j/test-connection
+Authorization: Bearer {{token}}
+
+###
+
+### Sync Emails from Account (replace ACCOUNT_ID with actual account ID)
+POST {{baseUrl}}/account/cmjryz9x00002750klb4o7m9j/sync?limit=50
+Authorization: Bearer {{token}}
+
+###
+
+### Notes:
+# 1. All endpoints require authentication via JWT token
+# 2. Replace @token with your current JWT token after login
+# 3. For Gmail, use "App Password" instead of regular password
+# 4. Replace ACCOUNT_ID placeholders with actual account IDs from GET response
+# 5. Common IMAP settings:
+#    - Gmail: imap.gmail.com:993 (SSL)
+#    - Outlook: outlook.office365.com:993 (SSL)
+#    - Yahoo: imap.mail.yahoo.com:993 (SSL)
+# 6. Required fields for adding account: email, imapHost, emailUser, emailPass
+# 7. Optional fields: displayName, imapPort, imapSecure, smtpHost, smtpPort, smtpSecure

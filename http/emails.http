@@ -1,0 +1,137 @@
+### Emails API Endpoints
+@baseUrl = http://localhost:3001/api
+@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtano1d2lucjAwMDA3ZGo2a3lhbW50eDIiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJpYXQiOjE3Njc1NTQ3NzcsImV4cCI6MTc2ODE1OTU3N30.VCFOVBdjnDfEa2dVT51cfjHfo0eRBjn_TItKSz2eRxU
+
+### Get All Emails (with pagination and filters)
+GET {{baseUrl}}/email/
+Authorization: Bearer {{token}}
+
+###
+
+### Get Emails with Quick Sync (sync=true) ACCOUNT_ID=cmjz5x9c300027dj694hzc43f
+GET {{baseUrl}}/email/?accountId=cmjz5x9c300027dj694hzc43f&sync=true&page=1&limit=20
+Authorization: Bearer {{token}}
+
+###
+
+### Get Emails from Specific Account
+GET {{baseUrl}}/email/?accountId=cmjz5x9c300027dj694hzc43f&page=1&limit=20
+Authorization: Bearer {{token}}
+
+###
+
+### Get Unread Emails Only
+GET {{baseUrl}}/email/?unreadOnly=true&page=1&limit=10
+Authorization: Bearer {{token}}
+
+###
+
+### Get Emails from Specific Folder
+GET {{baseUrl}}/email/?folder=INBOX&page=1&limit=20
+Authorization: Bearer {{token}}
+
+###
+
+### Get Email by ID (replace EMAIL_ID with actual email ID)
+GET {{baseUrl}}/email/cmjrz4d8v002u750k6dsf4svf
+Authorization: Bearer {{token}}
+
+###
+
+### Mark Email as Read/Unread (replace EMAIL_ID)
+PATCH {{baseUrl}}/email/EMAIL_ID/read
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "isRead": true
+}
+
+###
+
+### Toggle Email Star Status (replace EMAIL_ID)
+PATCH {{baseUrl}}/email/EMAIL_ID/star
+Authorization: Bearer {{token}}
+
+###
+
+### Delete Email (replace EMAIL_ID)
+DELETE {{baseUrl}}/email/EMAIL_ID
+Authorization: Bearer {{token}}
+
+###
+
+### Send Email (Now Fully Implemented!)
+POST {{baseUrl}}/email/send
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "accountId": "ACCOUNT_ID",
+  "to": "recipient@example.com",
+  "subject": "Test Email",
+  "body": "This is the email body",
+  "bodyHtml": "<p>This is the <strong>HTML</strong> email body</p>",
+  "cc": "cc@example.com",
+  "bcc": "bcc@example.com"
+}
+
+###
+
+### Send Simple Text Email
+POST {{baseUrl}}/email/send
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "accountId": "ACCOUNT_ID",
+  "to": "test@example.com",
+  "subject": "Simple Test",
+  "body": "This is a plain text email"
+}
+
+###
+
+### Send Email with Multiple Recipients
+POST {{baseUrl}}/email/send
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "accountId": "ACCOUNT_ID",
+  "to": "user1@example.com, user2@example.com",
+  "subject": "Team Update",
+  "body": "Team update email",
+  "cc": "manager@example.com"
+}
+
+###
+
+### Notes:
+# 1. All endpoints require authentication via JWT token
+# 2. Replace @token with your current JWT token after login
+# 3. Replace ACCOUNT_ID and EMAIL_ID placeholders with actual IDs from API responses
+# 4. Query parameters for GET /email/:
+#    - accountId: Filter by specific email account
+#    - page: Page number (default: 1)
+#    - limit: Items per page (default: 20)
+#    - folder: Folder name (default: INBOX)
+#    - unreadOnly: true/false to filter unread emails only
+#    - sync: true/false to trigger quick IMAP sync for new messages
+# 5. Response includes pagination info:
+#    {
+#      "emails": [...],
+#      "pagination": {
+#        "page": 1,
+#        "limit": 20,
+#        "total": 100,
+#        "pages": 5
+#      }
+#    }
+# 6. Send email endpoint now fully implemented with:
+#    - SMTP authentication using encrypted credentials
+#    - Support for HTML and plain text emails
+#    - CC/BCC support
+#    - Automatic saving to SENT folder
+#    - Proper error handling for SMTP issues
+# 7. Response includes saved email copy and messageId from SMTP server

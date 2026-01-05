@@ -1,0 +1,42 @@
+### Auth API Endpoints
+@baseUrl = http://localhost:3001/api
+
+### Register New User
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "test@example.com",
+  "password": "password123",
+  "firstName": "John",
+  "lastName": "Doe"
+}
+
+###
+
+### Login User
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "test@example.com",
+  "password": "password123"
+}
+
+###
+
+### Get User Profile (Requires Authorization)
+GET {{baseUrl}}/auth/me
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtanJ5NzNtdTAwMDA3NTBrNzFiaXlzNjQiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJpYXQiOjE3NjcwNjA0OTksImV4cCI6MTc2NzY2NTI5OX0.7TtRjOrJYD9EMuIGv_jcUIv7E7cuYZncvpIOy7FzyZA
+
+###
+
+### Logout User
+POST {{baseUrl}}/auth/logout
+Content-Type: application/json
+
+### Notes:
+# 1. Replace test@example.com and password123 with your desired credentials
+# 2. After successful login, copy the token from the response
+# 3. Replace YOUR_JWT_TOKEN_HERE with the actual token for the /me endpoint
+# 4. firstName and lastName are optional for registration
