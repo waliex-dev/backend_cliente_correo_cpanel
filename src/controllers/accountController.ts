@@ -54,6 +54,61 @@ export class AccountController {
         return;
       }
 
+      // Get user's subscription info to check account limits
+      const user = await this.prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: {
+          maxAccounts: true,
+          planType: true,
+          status: true,
+          expiresAt: true
+        }
+      });
+
+      if (!user) {
+        res.status(401).json({ error: 'User not found' });
+        return;
+      }
+
+      // Check if subscription is expired
+      const now = new Date();
+      const isExpired = user.expiresAt < now;
+      const isSuspended = user.status === 'SUSPENDED';
+
+      if (isExpired || isSuspended) {
+        const message = isExpired 
+          ? 'Suscripción vencida. Renueva para agregar nuevas cuentas.'
+          : 'Suscripción suspendida. Contacta soporte.';
+        
+        res.status(402).json({ 
+          error: 'Payment Required',
+          message,
+          planType: user.planType,
+          status: user.status,
+          expiresAt: user.expiresAt
+        });
+        return;
+      }
+
+      // Count current email accounts
+      const accountCount = await this.prisma.emailAccount.count({
+        where: {
+          userId: req.user.id,
+          isActive: true
+        }
+      });
+
+      if (accountCount >= user.maxAccounts) {
+        res.status(403).json({ 
+          error: 'Límite de cuentas alcanzado',
+          message: `Tu plan ${user.planType} permite máximo ${user.maxAccounts} cuentas de correo. Actualiza tu plan para agregar más.`,
+          current: accountCount,
+          max: user.maxAccounts,
+          planType: user.planType
+        });
+        return;
+      }
+
       const { 
         email, 
         displayName, 

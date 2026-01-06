@@ -1,6 +1,6 @@
 ### Email Accounts API Endpoints
 @baseUrl = http://localhost:3001/api
-@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtazBsMmh0NzAwMDAxMTBjYzBhdGw3bHUiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJpYXQiOjE3Njc1ODI2NTYsImV4cCI6MTc2ODE4NzQ1Nn0.aYOD6b_rGGyvzc_WHnsXbAMYhd_tB5qmQ1rEJEC5UYY
+@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtazJ1eGVncTAwMDB3ZnFxZG9vM3M0ZXEiLCJlbWFpbCI6ImF1cGFydHRAZ21haWwuY29tIiwiaWF0IjoxNzY3NzIwMTM2LCJleHAiOjE3NjgzMjQ5MzZ9.XsUYZay523rFYuaTjO00LayUyeccfVa8N6dY22N25FE
 
 ### Get All Email Accounts
 GET {{baseUrl}}/account/
@@ -47,7 +47,7 @@ Authorization: Bearer {{token}}
 ###
 
 ### Test Email Account Connection (replace ACCOUNT_ID with actual account ID)
-POST {{baseUrl}}/account/cmjryz9x00002750klb4o7m9j/test-connection
+POST {{baseUrl}}/account/cmk2uym2d0002wfqq97if2ph1/test-connection
 Authorization: Bearer {{token}}
 
 ###

@@ -21,19 +21,35 @@ export interface EmailAccount {
 
 export class ImapService {
   private prisma = prisma;
-  private connections: Map<string, ImapFlow> = new Map();
-  private reconnectTimers: Map<string, NodeJS.Timeout> = new Map();
+  private connections: Map<string, ImapFlow> = new Map(); // Key: email address
+  private reconnectTimers: Map<string, NodeJS.Timeout> = new Map(); // Key: email address
   private maxReconnectAttempts = 5;
   private reconnectDelay = 5000; // 5 seconds
+  private static instance: ImapService;
+
+  // Singleton pattern
+  static getInstance(): ImapService {
+    if (!ImapService.instance) {
+      ImapService.instance = new ImapService();
+    }
+    return ImapService.instance;
+  }
 
   constructor() {
+    if (ImapService.instance) {
+      return ImapService.instance;
+    }
     //this.prisma = new PrismaClient();
   }
 
   async connectAccount(account: EmailAccount): Promise<ImapFlow> {
     try {
-      // Close existing connection if any
-      await this.disconnectAccount(account.id);
+      // Check if connection already exists for this email
+      const existingConnection = this.connections.get(account.email);
+      if (existingConnection) {
+        console.log(`🔄 Reusing existing IMAP connection for: ${account.email}`);
+        return existingConnection;
+      }
       
       const decryptedPassword = EncryptionService.decrypt(account.emailPass);
 
@@ -56,12 +72,14 @@ export class ImapService {
 
       client.on('close', () => {
         console.log(`IMAP connection closed for account: ${account.email}`);
+        this.connections.delete(account.email); // Remove by email key
         this.scheduleReconnect(account);
       });
 
       await client.connect();
 
-      this.connections.set(account.id, client);
+      // Store connection with email as key
+      this.connections.set(account.email, client);
 
       client.on('exists', (data) => {
         this.handleNewEmail(account, data);
@@ -82,30 +100,30 @@ export class ImapService {
     }
   }
 
-  async disconnectAccount(accountId: string): Promise<void> {
+  async disconnectAccount(accountEmail: string): Promise<void> {
     // Clear any pending reconnect timer
-    const reconnectTimer = this.reconnectTimers.get(accountId);
+    const reconnectTimer = this.reconnectTimers.get(accountEmail);
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
-      this.reconnectTimers.delete(accountId);
+      this.reconnectTimers.delete(accountEmail);
     }
 
-    const client = this.connections.get(accountId);
+    const client = this.connections.get(accountEmail);
     if (client) {
       try {
         await client.logout();
-        this.connections.delete(accountId);
-        console.log(`🔌 Disconnected from IMAP for account: ${accountId}`);
+        this.connections.delete(accountEmail);
+        console.log(`🔌 Disconnected from IMAP for account: ${accountEmail}`);
       } catch (error) {
         console.error(`Error disconnecting from IMAP:`, error);
         // Force remove connection even if logout fails
-        this.connections.delete(accountId);
+        this.connections.delete(accountEmail);
       }
     }
   }
 
   async startIdleMode(account: EmailAccount): Promise<void> {
-    const client = this.connections.get(account.id);
+    const client = this.connections.get(account.email); // Use email as key
     if (!client) {
       throw new Error('IMAP client not connected');
     }
@@ -121,7 +139,7 @@ export class ImapService {
 
   private async handleNewEmail(account: EmailAccount, data: any): Promise<void> {
     try {
-      const client = this.connections.get(account.id);
+      const client = this.connections.get(account.email); // Use email as key
       if (!client) return;
 
       console.log('🔍 Debug message structure:', JSON.stringify(data));
@@ -554,8 +572,8 @@ export class ImapService {
   private handleConnectionError(account: EmailAccount, error: Error): void {
     console.error(`❌ IMAP connection error for ${account.email}:`, error.message);
     
-    // Remove the broken connection
-    this.connections.delete(account.id);
+    // Remove broken connection by email key
+    this.connections.delete(account.email);
     
     // Schedule reconnection
     this.scheduleReconnect(account);
@@ -563,7 +581,7 @@ export class ImapService {
 
   private scheduleReconnect(account: EmailAccount, attempt: number = 1): void {
     // Clear any existing timer
-    const existingTimer = this.reconnectTimers.get(account.id);
+    const existingTimer = this.reconnectTimers.get(account.email);
     if (existingTimer) {
       clearTimeout(existingTimer);
     }
@@ -588,12 +606,12 @@ export class ImapService {
       }
     }, delay);
 
-    this.reconnectTimers.set(account.id, timer);
+    this.reconnectTimers.set(account.email, timer);
   }
 
   async disconnectAll(): Promise<void> {
-    const disconnectPromises = Array.from(this.connections.keys()).map(accountId => 
-      this.disconnectAccount(accountId)
+    const disconnectPromises = Array.from(this.connections.keys()).map(accountEmail => 
+      this.disconnectAccount(accountEmail)
     );
     
     await Promise.all(disconnectPromises);

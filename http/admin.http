@@ -1,0 +1,119 @@
+### Admin API Endpoints - Subscription Management & Paywall Testing. El adminToken es un token de cualquier usuario de la app
+@baseUrl = http://localhost:3001/api
+@adminToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtazJ1eGVncTAwMDB3ZnFxZG9vM3M0ZXEiLCJlbWFpbCI6ImF1cGFydHRAZ21haWwuY29tIiwiaWF0IjoxNzY3NzI4NTA4LCJleHAiOjE3NjgzMzMzMDh9.SZKMG1jft2drAakNKmRZROguYxCsPxe1Y4R7IKmuZ1
+GET {{baseUrl}}/admin/users?page=1&limit=20
+Authorization: Bearer {{adminToken}}
+
+###
+
+### Get User Statistics (Overview of subscription status)
+GET {{baseUrl}}/admin/stats/users
+Authorization: Bearer {{adminToken}}
+
+###
+
+### Update User Subscription (Upgrade to EMPRENDEDOR plan)
+PATCH {{baseUrl}}/admin/users/cmk2uxegq0000wfqqdoo3s4eq/subscription
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "planType": "FREEMIUM",
+  "maxAccounts": 1,
+  "expiresAt": "2026-01-04T23:59:59.999Z",
+  "status": "ACTIVE",
+  "externalId": "external-12345"
+}
+
+###
+
+### Simulate Subscription Expiration (Set date in past to test Paywall)
+PATCH {{baseUrl}}/admin/users/cmk0l2ht70000110cc0atl7lu/subscription
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "planType": "FREEMIUM",
+  "maxAccounts": 1,
+  "expiresAt": "2026-01-07T00:00:00.000Z",
+  "status": "ACTIVE"
+}
+
+###
+
+### Test Paywall - Try to read full email content (Should fail with 402 Payment Required)
+GET {{baseUrl}}/email/cmk2tcl4x000114fmtykmaywo/full
+Authorization: Bearer {{adminToken}}
+
+###
+
+### Test Paywall - Try to send email (Should fail with 402 Payment Required)
+POST {{baseUrl}}/email/send
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "to": "test@example.com",
+  "subject": "Test Email",
+  "body": "This should fail when subscription is expired",
+  "accountId": "cmk0l31bi0002110cfmzjtcct"
+}
+
+###
+
+### Test Allowed Operation - List emails (Should work even with expired subscription)
+GET {{baseUrl}}/email/?accountId=cmk0l31bi0002110cfmzjtcct&page=1&limit=20
+Authorization: Bearer {{adminToken}}
+
+###
+
+### Test Allowed Operation - Get email metadata (Should work even with expired subscription)
+GET {{baseUrl}}/email/cmk2tcl4x000114fmtykmaywo
+Authorization: Bearer {{adminToken}}
+
+###
+
+### Restore Active Subscription (After testing)
+PATCH {{baseUrl}}/admin/users/cmk0l2ht70000110cc0atl7lu/subscription
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "planType": "FREEMIUM",
+  "maxAccounts": 1,
+  "expiresAt": "2026-01-04T23:59:59.999Z",
+  "status": "ACTIVE"
+}
+
+###
+
+### Send Renewal Notifications (Manual trigger for testing)
+POST {{baseUrl}}/admin/notifications/renewal
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "type": "7days"
+}
+
+###
+
+### Send 24h Renewal Notifications (Manual trigger for testing)
+POST {{baseUrl}}/admin/notifications/renewal
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "type": "24hours"
+}
+
+###
+
+### Send Expired Notifications (Manual trigger for testing)
+POST {{baseUrl}}/admin/notifications/renewal
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "type": "expired"
+}

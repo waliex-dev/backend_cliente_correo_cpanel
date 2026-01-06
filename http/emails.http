@@ -1,6 +1,6 @@
 ### Emails API Endpoints
 @baseUrl = http://localhost:3001/api
-@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtazBsMmh0NzAwMDAxMTBjYzBhdGw3bHUiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJpYXQiOjE3Njc1ODI2NTYsImV4cCI6MTc2ODE4NzQ1Nn0.aYOD6b_rGGyvzc_WHnsXbAMYhd_tB5qmQ1rEJEC5UYY
+@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtazBsMmh0NzAwMDAxMTBjYzBhdGw3bHUiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJpYXQiOjE3Njc3Mjc1ODMsImV4cCI6MTc2ODMzMjM4M30.jIqNzLzvOZBs2YR0-y1HRTy3sd7MsxlEelFBl0Ysh_s
 
 ### Get All Emails (with pagination and filters)
 GET {{baseUrl}}/email/
@@ -14,7 +14,7 @@ GET {{baseUrl}}/email/?accountId=cmk0l31bi0002110cfmzjtcct&page=1&limit=20
 Authorization: Bearer {{token}}
 
 ### Contenido completo (prueba de adjuntos) EMAIL_ID=cmk0l4bc1000m110clbabu0jd
-GET {{baseUrl}}/email/cmk0l4bc1000m110clbabu0jd/full
+GET {{baseUrl}}/email/cmk0l4b040008110cdrq7jitu/full
 Authorization: Bearer {{token}}
 
 ### Get Emails with Quick Sync (sync=true) ACCOUNT_ID=cmk0l31bi0002110cfmzjtcct

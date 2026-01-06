@@ -10,15 +10,41 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum PlanType {
+  FREEMIUM
+  EMPRENDEDOR
+  PRO
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  SUSPENDED
+}
+
 model User {
-  id            String         @id @default(cuid())
-  email         String         @unique
+  id            String             @id @default(cuid())
+  email         String             @unique
   password      String
   firstName     String?
   lastName      String?
-  isActive      Boolean        @default(true)
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  isActive      Boolean            @default(true)
+  role          UserRole           @default(USER)
+  
+  // Subscription fields
+  planType      PlanType           @default(FREEMIUM)
+  status        SubscriptionStatus @default(ACTIVE)
+  maxAccounts   Int                @default(1)
+  expiresAt     DateTime           @default(dbgenerated("(NOW() + INTERVAL 4 MONTH)"))
+  externalId    String?            // For future API integration
+  
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
 
   // Relations
   emailAccounts EmailAccount[]

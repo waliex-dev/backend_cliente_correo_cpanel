@@ -15,17 +15,19 @@ import { authRoutes } from './routes/auth';
 import { emailRoutes } from './routes/email';
 import { accountRoutes } from './routes/account';
 import { notificationRoutes } from './routes/notification';
+import adminRoutes from './routes/admin';
 import { FileStorageService } from './utils/fileStorage';
 import { ImapService } from './services/imap';
 import { prisma } from './lib/prisma';
+import './services/notificationScheduler';
 
 dotenv.config();
 
 const app = express();
 const server = createServer(app);
 
-// Initialize IMAP service
-const imapService = new ImapService();
+// Initialize ImapService instance
+const imapService = ImapService.getInstance();
 
 // Redis setup for Socket.io adapter
 const pubClient = createClient({ url: process.env.REDIS_URL || 'redis://localhost:6379' });
@@ -70,6 +72,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/email', emailRoutes);
 app.use('/api/account', accountRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/admin', adminRoutes);
 
 // Socket.io connection handling
 io.adapter(createAdapter(pubClient, subClient));
@@ -104,13 +107,17 @@ async function startServer() {
     await subClient.connect();
     console.log('Connected to Redis');
 
-    // Initialize IMAP connections for all active accounts
-    await initializeImapConnections();
-
+    // Start server immediately
     server.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
       console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
     });
+
+    // Initialize IMAP connections after server starts (non-blocking)
+    initializeImapConnections().catch(error => {
+      console.error('❌ Error initializing IMAP connections:', error);
+    });
+
   } catch (error) {
     console.error('Failed to start server:', error);
     process.exit(1);
@@ -140,8 +147,8 @@ async function initializeImapConnections() {
 
     console.log(`📧 Found ${emailAccounts.length} active email accounts`);
 
-    // Connect to each account and start IDLE mode
-    for (const account of emailAccounts) {
+    // Connect to each account and start IDLE mode using Promise.allSettled for non-blocking startup
+    const connectionPromises = emailAccounts.map(async (account) => {
       try {
         console.log(`🔌 Connecting to IMAP for account: ${account.email}`);
         
@@ -156,7 +163,10 @@ async function initializeImapConnections() {
         console.error(`❌ Failed to connect to IMAP for ${account.email}:`, error);
         // Continue with other accounts even if one fails
       }
-    }
+    });
+
+    // Wait for all connections to settle (either resolve or reject)
+    await Promise.allSettled(connectionPromises);
 
     console.log('🎯 IMAP initialization completed');
   } catch (error) {

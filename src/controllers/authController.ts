@@ -30,12 +30,20 @@ export class AuthController {
 
       const hashedPassword = await AuthService.hashPassword(password);
 
+      // Set default subscription values for new users
+      const expiresAt = new Date();
+      expiresAt.setMonth(expiresAt.getMonth() + 4); // 4 months from now
+
       const user = await this.prisma.user.create({
         data: {
           email,
           password: hashedPassword,
           firstName,
-          lastName
+          lastName,
+          planType: 'FREEMIUM',
+          status: 'ACTIVE',
+          maxAccounts: 1,
+          expiresAt
         },
         select: {
           id: true,
