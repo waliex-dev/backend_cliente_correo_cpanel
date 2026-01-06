@@ -1,6 +1,6 @@
 ### Emails API Endpoints
 @baseUrl = http://localhost:3001/api
-@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtano1d2lucjAwMDA3ZGo2a3lhbW50eDIiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJpYXQiOjE3Njc1NTQ3NzcsImV4cCI6MTc2ODE1OTU3N30.VCFOVBdjnDfEa2dVT51cfjHfo0eRBjn_TItKSz2eRxU
+@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtazBsMmh0NzAwMDAxMTBjYzBhdGw3bHUiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJpYXQiOjE3Njc1ODI2NTYsImV4cCI6MTc2ODE4NzQ1Nn0.aYOD6b_rGGyvzc_WHnsXbAMYhd_tB5qmQ1rEJEC5UYY
 
 ### Get All Emails (with pagination and filters)
 GET {{baseUrl}}/email/
@@ -8,14 +8,35 @@ Authorization: Bearer {{token}}
 
 ###
 
-### Get Emails with Quick Sync (sync=true) ACCOUNT_ID=cmjz5x9c300027dj694hzc43f
-GET {{baseUrl}}/email/?accountId=cmjz5x9c300027dj694hzc43f&sync=true&page=1&limit=20
+### para probar
+### Listado (debería mostrar total > 0)
+GET {{baseUrl}}/email/?accountId=cmk0l31bi0002110cfmzjtcct&page=1&limit=20
+Authorization: Bearer {{token}}
+
+### Contenido completo (prueba de adjuntos) EMAIL_ID=cmk0l4bc1000m110clbabu0jd
+GET {{baseUrl}}/email/cmk0l4bc1000m110clbabu0jd/full
+Authorization: Bearer {{token}}
+
+### Get Emails with Quick Sync (sync=true) ACCOUNT_ID=cmk0l31bi0002110cfmzjtcct
+GET {{baseUrl}}/email/?accountId=cmk0l31bi0002110cfmzjtcct&sync=true&page=1&limit=20
 Authorization: Bearer {{token}}
 
 ###
 
 ### Get Emails from Specific Account
-GET {{baseUrl}}/email/?accountId=cmjz5x9c300027dj694hzc43f&page=1&limit=20
+GET {{baseUrl}}/email/?accountId=cmk0l31bi0002110cfmzjtcct&page=1&limit=20
+Authorization: Bearer {{token}}
+
+###
+
+### Get Email by ID (Lazy Loading) EMAIL_ID=cmk0l4bc1000m110clbabu0jd
+GET {{baseUrl}}/email/cmk0l4bc1000m110clbabu0jd
+Authorization: Bearer {{token}}
+
+###
+
+### Get Email by ID with Full Content (Forces IMAP fetch) EMAIL_ID=cmk0l4bc1000m110clbabu0jd
+GET {{baseUrl}}/email/cmk0l4bc1000m110clbabu0jd/full
 Authorization: Bearer {{token}}
 
 ###

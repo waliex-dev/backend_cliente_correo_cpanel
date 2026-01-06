@@ -3,6 +3,8 @@ import { EncryptionService } from '../utils/encryption';
 import { PrismaClient } from '@prisma/client';
 import { io } from '../index';
 import { simpleParser } from 'mailparser';
+import { FileStorageService } from '../utils/fileStorage';
+import { notificationService } from './notificationService';
 
 import { prisma } from '../lib/prisma'; // Importa el cliente único
 
@@ -122,53 +124,121 @@ export class ImapService {
       const client = this.connections.get(account.id);
       if (!client) return;
 
-      const message = await client.fetchOne(data.uid, { uid: true, flags: true, envelope: true, source: true });
+      console.log('🔍 Debug message structure:', JSON.stringify(data));
+
+      // The 'exists' event gives us the total count, but we need the UID of the new message
+      // The new message will be at position 'count' (the latest message)
+      const newMessageUid = data.count; // The new message UID is the current total count
       
-      if (!message || !message.envelope || !message.flags) {
-        console.error('Invalid message structure received');
+      // Fetch the actual new message using its UID
+      let message;
+      let retryCount = 0;
+      const maxRetries = 3;
+      
+      while (!message && retryCount < maxRetries) {
+        try {
+          console.log(`📧 Fetching message UID: ${newMessageUid}, attempt: ${retryCount + 1}`);
+          message = await client.fetchOne(newMessageUid, { uid: true, flags: true, envelope: true, source: true });
+          
+          if (!message || !(message as any).envelope || !(message as any).flags) {
+            throw new Error(`Invalid message structure: missing envelope or flags`);
+          }
+          
+          break; // Success, exit retry loop
+        } catch (fetchError) {
+          console.warn(`⚠️ Fetch attempt ${retryCount + 1} failed:`, fetchError);
+          retryCount++;
+          
+          if (retryCount < maxRetries) {
+            // Wait before retry
+            await new Promise(resolve => setTimeout(resolve, retryCount * 1000)); // 1s, 2s, 3s
+          } else {
+            throw new Error(`Failed to fetch message after ${maxRetries} attempts: ${fetchError}`);
+          }
+        }
+      }
+
+      if (!message || !(message as any).envelope || !(message as any).flags) {
+        console.error('❌ Invalid message structure received:', {
+          hasMessage: !!message,
+          hasEnvelope: !!(message as any).envelope,
+          hasFlags: !!(message as any).flags,
+          uid: newMessageUid
+        });
         return;
       }
 
-      // Parse email content if source is available
-      let bodyText: string | null = null;
-      let bodyHtml: string | null = null;
-      
-      if (message.source) {
-        try {
-          const parsed = await simpleParser(message.source);
-          bodyText = parsed.text || null;
-          bodyHtml = parsed.html || null;
-        } catch (parseError) {
-          console.error('Failed to parse email content:', parseError);
+      console.log('✅ Message fetched successfully:', {
+        uid: newMessageUid,
+        messageId: (message as any).envelope.messageId,
+        subject: (message as any).envelope.subject,
+        from: (message as any).envelope.from?.[0]?.address
+      });
+
+      // Check if email already exists to avoid duplicates
+      const existingEmail = await this.prisma.email.findFirst({
+        where: {
+          accountId: account.id,
+          messageId: (message as any).envelope.messageId
         }
+      });
+
+      if (existingEmail) {
+        console.log(`📧 Email already exists, skipping: ${(message as any).envelope.messageId}`);
+        return;
       }
+
+      let bodyText = null;
+      let bodyHtml = null;
+
+      // Only fetch full content if explicitly requested (lazy loading)
+      // For new emails, we only store metadata initially
       
       const emailData = {
         accountId: account.id,
-        messageId: message.envelope.messageId || `${data.uid}@${account.imapHost}`,
-        subject: message.envelope.subject || '',
-        from: message.envelope.from?.[0]?.address || '',
-        to: message.envelope.to?.map((addr: any) => addr.address).join(', ') || '',
-        cc: message.envelope.cc?.map((addr: any) => addr.address).join(', ') || '',
+        messageId: (message as any).envelope.messageId || `${newMessageUid}@${account.imapHost}`,
+        subject: (message as any).envelope.subject || '',
+        from: (message as any).envelope.from?.[0]?.address || '',
+        to: (message as any).envelope.to?.map((addr: any) => addr.address).join(', ') || '',
+        cc: (message as any).envelope.cc?.map((addr: any) => addr.address).join(', ') || '',
         bodyText,
         bodyHtml,
-        isRead: message.flags.has('\\Seen'),
-        isStarred: message.flags.has('\\Flagged'),
-        isDeleted: message.flags.has('\\Deleted'),
+        isRead: (message as any).flags.has('\\Seen'),
+        isStarred: (message as any).flags.has('\\Flagged'),
+        isDeleted: (message as any).flags.has('\\Deleted'),
         folder: 'INBOX',
-        receivedAt: new Date(message.envelope.date || Date.now()),
-        sentAt: message.envelope.date ? new Date(message.envelope.date) : null
+        receivedAt: new Date((message as any).envelope.date || Date.now()),
+        sentAt: (message as any).envelope.date ? new Date((message as any).envelope.date) : null
       };
 
       const savedEmail = await this.prisma.email.create({
         data: emailData
       });
 
+      console.log('💾 Email saved to database:', savedEmail.id);
+
+      // Send real-time notification via Socket.io
       io.to(`user-${account.userId}`).emit('new-email', {
         email: savedEmail,
         account: {
           id: account.id,
           email: account.email
+        }
+      });
+
+      // Send push notification via FCM (async, non-blocking)
+      setImmediate(async () => {
+        try {
+          console.log('📱 Sending push notification for email:', savedEmail.id);
+          await notificationService.sendEmailNotification(account.userId, {
+            id: savedEmail.id,
+            subject: savedEmail.subject || '(Sin Asunto)',
+            from: savedEmail.from || 'Desconocido',
+            accountId: savedEmail.accountId
+          });
+          console.log('✅ Push notification sent successfully');
+        } catch (error) {
+          console.error('❌ Error sending push notification:', error);
         }
       });
 
@@ -250,32 +320,19 @@ export class ImapService {
         const fetchCursor = await client.fetch(range, { 
           uid: true, 
           flags: true, 
-          envelope: true,
-          source: true // Necesario para el parser
+          envelope: true
+          // REMOVED: source: true - Lazy loading, solo metadatos en sync
         });
 
         const downloadedData = [];
         for await (const msg of fetchCursor) {
-          let bodyText = null;
-          let bodyHtml = null;
-
-          // Solo parseamos los cuerpos de los últimos 15 para no saturar memoria/red
-          if (msg.uid > totalMessages - 15 && msg.source) {
-            try {
-              const parsed = await simpleParser(msg.source);
-              bodyText = parsed.text || null;
-              bodyHtml = parsed.html || null;
-            } catch (e) {
-              console.error("Error parseando UID:", msg.uid);
-            }
-          }
-
+          // LAZY LOADING: Solo guardar metadatos, sin cuerpos ni adjuntos
           downloadedData.push({
             uid: msg.uid,
             envelope: msg.envelope,
             flags: Array.from(msg.flags || []), // Convertimos Set a Array para evitar errores
-            bodyText,
-            bodyHtml
+            bodyText: null, // Lazy loading - se descargará bajo demanda
+            bodyHtml: null  // Lazy loading - se descargará bajo demanda
           });
         }
 
@@ -293,37 +350,35 @@ export class ImapService {
             // Pequeño delay para dejar respirar a MySQL con cuerpos grandes
             await new Promise(resolve => setTimeout(resolve, 50));
 
-            await this.prisma.email.upsert({
+            // Check if email already exists to avoid conflicts
+            const existingEmail = await this.prisma.email.findFirst({
               where: {
-                accountId_uid: {
-                  accountId: account.id,
-                  uid: msg.uid
-                }
-              },
-              update: {
-                isRead: msg.flags.includes('\\Seen'),
-                isStarred: msg.flags.includes('\\Flagged'),
-                bodyText: msg.bodyText, // Actualiza si antes estaba vacío
-                bodyHtml: msg.bodyHtml,
-                updatedAt: new Date()
-              },
-              create: {
-                uid: msg.uid,
                 accountId: account.id,
-                messageId: msg.envelope.messageId || `${msg.uid}-${Date.now()}`,
-                subject: msg.envelope.subject || '(Sin Asunto)',
-                from: msg.envelope.from?.[0]?.address || 'desconocido',
-                to: msg.envelope.to?.map((addr: any) => addr.address).join(', ') || '',
-                cc: msg.envelope.cc?.map((addr: any) => addr.address).join(', ') || '',
-                isRead: msg.flags.includes('\\Seen'),
-                isStarred: msg.flags.includes('\\Flagged'),
-                folder: 'INBOX',
-                receivedAt: new Date(msg.envelope.date || Date.now()),
-                sentAt: msg.envelope.date ? new Date(msg.envelope.date) : null,
-                bodyText: msg.bodyText,
-                bodyHtml: msg.bodyHtml
+                uid: msg.uid
               }
             });
+
+            if (!existingEmail) {
+              await this.prisma.email.create({
+                data: {
+                  accountId: account.id,
+                  uid: msg.uid,
+                  messageId: msg.envelope?.messageId || `${msg.uid}-${Date.now()}`,
+                  subject: msg.envelope?.subject || '(Sin Asunto)',
+                  from: msg.envelope?.from?.[0]?.address || 'desconocido',
+                  to: msg.envelope?.to?.map((addr: any) => addr.address).join(', ') || '',
+                  cc: msg.envelope?.cc?.map((addr: any) => addr.address).join(', ') || '',
+                  isRead: msg.flags?.includes('\\Seen') || false,
+                  isStarred: msg.flags?.includes('\\Flagged') || false,
+                  isDeleted: msg.flags?.includes('\\Deleted') || false,
+                  folder: 'INBOX',
+                  receivedAt: new Date(msg.envelope?.date || Date.now()),
+                  sentAt: msg.envelope?.date ? new Date(msg.envelope.date) : null,
+                  bodyText: null,
+                  bodyHtml: null
+                }
+              });
+            }
           } catch (dbError: any) {
             console.error(`❌ Error DB en UID ${msg.uid}:`, dbError.message);
             // Si el error es de conexión, reintentamos conectar Prisma
@@ -353,7 +408,7 @@ export class ImapService {
     return Array.from(this.connections.keys());
   }
 
-  async getEmailContent(accountId: string, messageId: string): Promise<{ bodyText: string | null; bodyHtml: string | null } | null> {
+  async getEmailContent(accountId: string, messageId: string): Promise<{ bodyText: string | null; bodyHtml: string | null; attachments?: any[] } | null> {
     let client = this.connections.get(accountId);
     let connectionOpenedForContent = false;
 
@@ -394,30 +449,89 @@ export class ImapService {
         connectionOpenedForContent = true;
       }
 
-      // Extract UID from messageId
-      const uidMatch = messageId.match(/^(\d+)@/);
-      const uid = uidMatch ? parseInt(uidMatch[1]) : null;
+      // Get email UID from database instead of parsing messageId
+      const emailRecord = await this.prisma.email.findFirst({
+        where: { messageId },
+        select: { uid: true, accountId: true, id: true }
+      });
 
-      if (!uid) {
-        throw new Error('Invalid messageId format');
+      if (!emailRecord || !emailRecord.uid) {
+        console.log(`❌ Email not found in database: ${messageId}`);
+        throw new Error('Email not found in database');
       }
 
-      // Fetch the specific message with source
-      const message = await client.fetchOne(uid, { source: true }, { uid: true });
+      console.log(`🔍 Debug: messageId=${messageId}, db uid=${emailRecord.uid}`);
+
+      // Fetch the specific message with source using real UID from DB
+      const message = await client.fetchOne(emailRecord.uid, { source: true }, { uid: true });
       
       if (!message || !message.source) {
-        console.log(`⚠️ Message not found on server: ${messageId}`);
+        console.log(`⚠️ Message not found on server: UID ${emailRecord.uid}`);
         return null;
       }
 
       // Parse email content
       const parsed = await simpleParser(message.source);
       
+      // Update email record with parsed content
+      await this.prisma.email.update({
+        where: { id: emailRecord.id },
+        data: {
+          bodyText: parsed.text || null,
+          bodyHtml: parsed.html || null
+        }
+      });
+
+      console.log(`✅ Updated email content in DB: ${messageId}`);
+      
+      // Process attachments if any
+      const attachments = [];
+      if (parsed.attachments && parsed.attachments.length > 0) {
+        console.log(`📎 Processing ${parsed.attachments.length} attachments for message: ${messageId}`);
+        
+        for (const attachment of parsed.attachments) {
+          if (attachment.filename && attachment.content) {
+            try {
+              const savedFile = await FileStorageService.saveAttachment(
+                emailRecord.accountId,
+                emailRecord.uid,
+                attachment.filename,
+                attachment.content
+              );
+              
+              // Save attachment to database
+              const attachmentRecord = await this.prisma.attachment.create({
+                data: {
+                  emailId: emailRecord.id,
+                  filename: attachment.filename,
+                  contentType: attachment.contentType,
+                  size: savedFile.size,
+                  path: savedFile.path
+                }
+              });
+              
+              attachments.push({
+                id: attachmentRecord.id,
+                filename: attachment.filename,
+                contentType: attachment.contentType,
+                size: savedFile.size,
+                path: savedFile.path
+              });
+              
+              console.log(`✅ Saved attachment: ${attachment.filename} (${savedFile.size} bytes)`);
+            } catch (error) {
+              console.error(`❌ Failed to save attachment ${attachment.filename}:`, error);
+            }
+          }
+        }
+      }
+      
       console.log(`✅ Retrieved content for message: ${messageId}`);
       
       return {
         bodyText: parsed.text || null,
-        bodyHtml: parsed.html || null
+        bodyHtml: parsed.html || null,
+        attachments
       };
 
     } catch (error) {

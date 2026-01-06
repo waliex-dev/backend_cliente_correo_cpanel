@@ -210,3 +210,7 @@ coverage/
 # Backup files
 *.bak
 *.backup
+
+# Firebase
+src/config/firebase-service-account.json
+firebase-service-account.json

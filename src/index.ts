@@ -8,16 +8,24 @@ import helmet from 'helmet';
 import compression from 'compression';
 import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
+import * as path from 'path';
 
 import { errorHandler } from './middlewares/errorHandler';
 import { authRoutes } from './routes/auth';
 import { emailRoutes } from './routes/email';
 import { accountRoutes } from './routes/account';
+import { notificationRoutes } from './routes/notification';
+import { FileStorageService } from './utils/fileStorage';
+import { ImapService } from './services/imap';
+import { prisma } from './lib/prisma';
 
 dotenv.config();
 
 const app = express();
 const server = createServer(app);
+
+// Initialize IMAP service
+const imapService = new ImapService();
 
 // Redis setup for Socket.io adapter
 const pubClient = createClient({ url: process.env.REDIS_URL || 'redis://localhost:6379' });
@@ -54,10 +62,14 @@ app.get('/health', (req, res) => {
   res.status(200).json({ status: 'OK', timestamp: new Date().toISOString() });
 });
 
+// Static file serving for attachments
+app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
+
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/email', emailRoutes);
 app.use('/api/account', accountRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // Socket.io connection handling
 io.adapter(createAdapter(pubClient, subClient));
@@ -83,10 +95,17 @@ const PORT = process.env.PORT || 3001;
 
 async function startServer() {
   try {
+    // Initialize uploads directory
+    await FileStorageService.initializeUploads();
+    console.log('Uploads directory initialized');
+
     // Connect to Redis
     await pubClient.connect();
     await subClient.connect();
     console.log('Connected to Redis');
+
+    // Initialize IMAP connections for all active accounts
+    await initializeImapConnections();
 
     server.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
@@ -95,6 +114,53 @@ async function startServer() {
   } catch (error) {
     console.error('Failed to start server:', error);
     process.exit(1);
+  }
+}
+
+async function initializeImapConnections() {
+  try {
+    console.log('🔄 Initializing IMAP connections for all active accounts...');
+    
+    // Get all active email accounts from database
+    const emailAccounts = await prisma.emailAccount.findMany({
+      where: {
+        isActive: true
+      },
+      select: {
+        id: true,
+        email: true,
+        imapHost: true,
+        imapPort: true,
+        imapSecure: true,
+        emailUser: true,
+        emailPass: true,
+        userId: true
+      }
+    });
+
+    console.log(`📧 Found ${emailAccounts.length} active email accounts`);
+
+    // Connect to each account and start IDLE mode
+    for (const account of emailAccounts) {
+      try {
+        console.log(`🔌 Connecting to IMAP for account: ${account.email}`);
+        
+        // Connect to IMAP
+        await imapService.connectAccount(account);
+        
+        // Start IDLE mode for real-time notifications
+        await imapService.startIdleMode(account);
+        
+        console.log(`✅ IMAP connection and IDLE mode started for: ${account.email}`);
+      } catch (error) {
+        console.error(`❌ Failed to connect to IMAP for ${account.email}:`, error);
+        // Continue with other accounts even if one fails
+      }
+    }
+
+    console.log('🎯 IMAP initialization completed');
+  } catch (error) {
+    console.error('❌ Error initializing IMAP connections:', error);
   }
 }
 

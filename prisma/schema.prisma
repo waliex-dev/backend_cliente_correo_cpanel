@@ -22,6 +22,7 @@ model User {
 
   // Relations
   emailAccounts EmailAccount[]
+  deviceTokens  DeviceToken[]
 
   @@map("users")
 }
@@ -63,7 +64,7 @@ model Email {
   bcc          String?
   bodyText     String?   @db.LongText
   bodyHtml     String?   @db.LongText
-  attachments  Json?     // Store attachment metadata as JSON
+  // REMOVED: attachments Json? - Usar solo relación attachmentFiles
   isRead       Boolean   @default(false)
   isStarred    Boolean   @default(false)
   isDeleted    Boolean   @default(false)
@@ -75,7 +76,38 @@ model Email {
 
   // Relations
   account      EmailAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  attachmentFiles Attachment[]
 
-  @@unique([accountId, uid])
+  @@index([accountId, uid])
   @@map("emails")
+}
+
+model Attachment {
+  id          String   @id @default(cuid())
+  emailId     String
+  filename    String
+  contentType String?
+  size        Int?
+  path        String   // Relative path from uploads/attachments/
+  createdAt    DateTime @default(now())
+
+  // Relations
+  email       Email @relation(fields: [emailId], references: [id], onDelete: Cascade)
+
+  @@map("attachments")
+}
+
+model DeviceToken {
+  id          String   @id @default(cuid())
+  userId      String
+  token       String   @unique
+  deviceType  String   // 'android', 'ios', 'web'
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  user        User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("device_tokens")
 }

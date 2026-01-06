@@ -11,7 +11,7 @@ export class EmailController {
   private imapService: ImapService;
 
   constructor() {
-    this.prisma = new PrismaClient();
+    // REMOVED: this.prisma = new PrismaClient(); - Use shared instance
     this.imapService = new ImapService();
   }
 
@@ -430,6 +430,79 @@ export class EmailController {
       res.json({ message: 'Email deleted successfully' });
     } catch (error) {
       console.error('Delete email error:', error);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  }
+
+  async getEmailByIdFull(req: AuthRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: 'User not authenticated' });
+        return;
+      }
+
+      const { id } = req.params;
+
+      // Get email by ID with lazy loading
+      const email = await this.prisma.email.findFirst({
+        where: {
+          id,
+          account: {
+            userId: req.user.id
+          },
+          isDeleted: false
+        },
+        include: {
+          account: {
+            select: {
+              id: true,
+              email: true,
+              displayName: true
+            }
+          },
+          attachmentFiles: true
+        }
+      });
+
+      if (!email) {
+        res.status(404).json({ error: 'Email not found' });
+        return;
+      }
+
+      // Always fetch full content from IMAP
+      console.log(`📥 FULL CONTENT: Fetching complete content for email: ${email.subject}`);
+      
+      // Get account info for IMAP connection
+      const account = await this.prisma.emailAccount.findFirst({
+        where: { id: email.accountId, userId: req.user.id, isActive: true }
+      });
+
+      if (!account) {
+        res.status(404).json({ error: 'Email account not found' });
+        return;
+      }
+
+      // Fetch full content including attachments
+      const content = await this.imapService.getEmailContent(email.accountId, email.messageId);
+      
+      if (content) {
+        // Update email with fetched content
+        await this.prisma.email.update({
+          where: { id },
+          data: {
+            bodyText: content.bodyText,
+            bodyHtml: content.bodyHtml
+          }
+        });
+      }
+
+      res.json({
+        email,
+        content,
+        attachments: content?.attachments || []
+      });
+    } catch (error) {
+      console.error('Get email full content error:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   }

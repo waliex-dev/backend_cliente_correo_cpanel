@@ -1,0 +1,44 @@
+### Notifications API Endpoints
+@baseUrl = http://localhost:3001/api
+@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtazBsMmh0NzAwMDAxMTBjYzBhdGw3bHUiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJpYXQiOjE3Njc1ODI2NTYsImV4cCI6MTc2ODE4NzQ1Nn0.aYOD6b_rGGyvzc_WHnsXbAMYhd_tB5qmQ1rEJEC5UYY
+
+### Add Device Token
+POST {{baseUrl}}/notifications/token/add
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "token": "fcm_token_here",
+  "deviceType": "android"
+}
+
+###
+
+### Remove Device Token
+POST {{baseUrl}}/notifications/token/remove
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "token": "fcm_token_here"
+}
+
+###
+
+### Get Device Tokens
+GET {{baseUrl}}/notifications/tokens
+Authorization: Bearer {{token}}
+
+###
+
+### Test Push Notification
+POST {{baseUrl}}/notifications/test
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "title": "Test Notification",
+  "message": "This is a test push notification"
+}
+
+###

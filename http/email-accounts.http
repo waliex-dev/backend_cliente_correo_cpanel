@@ -1,6 +1,6 @@
 ### Email Accounts API Endpoints
 @baseUrl = http://localhost:3001/api
-@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtano1d2lucjAwMDA3ZGo2a3lhbW50eDIiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJpYXQiOjE3Njc0OTY3MjMsImV4cCI6MTc2ODEwMTUyM30.RPR52ADGjIL87TCin97eFUtGnM5bkqk-RFtcQV5Ge7s
+@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtazBsMmh0NzAwMDAxMTBjYzBhdGw3bHUiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJpYXQiOjE3Njc1ODI2NTYsImV4cCI6MTc2ODE4NzQ1Nn0.aYOD6b_rGGyvzc_WHnsXbAMYhd_tB5qmQ1rEJEC5UYY
 
 ### Get All Email Accounts
 GET {{baseUrl}}/account/
