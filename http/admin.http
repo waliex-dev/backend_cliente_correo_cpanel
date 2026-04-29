@@ -1,6 +1,6 @@
 ### Admin API Endpoints - Subscription Management & Paywall Testing. El adminToken es un token de cualquier usuario de la app
 @baseUrl = http://localhost:3001/api
-@adminToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtazJ1eGVncTAwMDB3ZnFxZG9vM3M0ZXEiLCJlbWFpbCI6ImF1cGFydHRAZ21haWwuY29tIiwiaWF0IjoxNzY3NzI4NTA4LCJleHAiOjE3NjgzMzMzMDh9.SZKMG1jft2drAakNKmRZROguYxCsPxe1Y4R7IKmuZ1
+@adminToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtazJ1eGVncTAwMDB3ZnFxZG9vM3M0ZXEiLCJlbWFpbCI6ImF1cGFydHRAZ21haWwuY29tIiwiaWF0IjoxNzY3NzU0MDIwLCJleHAiOjE3NjgzNTg4MjB9.xu2lSkjPZz0CtW1dq3i2ONPtydu7Uf8bdv5aV8g31WA
 GET {{baseUrl}}/admin/users?page=1&limit=20
 Authorization: Bearer {{adminToken}}
 
@@ -13,14 +13,14 @@ Authorization: Bearer {{adminToken}}
 ###
 
 ### Update User Subscription (Upgrade to EMPRENDEDOR plan)
-PATCH {{baseUrl}}/admin/users/cmk2uxegq0000wfqqdoo3s4eq/subscription
+PATCH {{baseUrl}}/admin/users/cmk0l2ht70000110cc0atl7lu/subscription
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
   "planType": "FREEMIUM",
-  "maxAccounts": 1,
-  "expiresAt": "2026-01-04T23:59:59.999Z",
+  "maxAccounts": 2,
+  "expiresAt": "2026-02-04T23:59:59.999Z",
   "status": "ACTIVE",
   "externalId": "external-12345"
 }
@@ -28,14 +28,14 @@ Content-Type: application/json
 ###
 
 ### Simulate Subscription Expiration (Set date in past to test Paywall)
-PATCH {{baseUrl}}/admin/users/cmk0l2ht70000110cc0atl7lu/subscription
+PATCH {{baseUrl}}/admin/users/cmk2uxegq0000wfqqdoo3s4eq/subscription
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
   "planType": "FREEMIUM",
   "maxAccounts": 1,
-  "expiresAt": "2026-01-07T00:00:00.000Z",
+  "expiresAt": "2026-02-07T00:00:00.000Z",
   "status": "ACTIVE"
 }
 

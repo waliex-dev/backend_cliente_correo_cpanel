@@ -1,12 +1,10 @@
 import { ImapFlow } from 'imapflow';
-import { EncryptionService } from '../utils/encryption';
-import { PrismaClient } from '@prisma/client';
-import { io } from '../index';
 import { simpleParser } from 'mailparser';
+import { prisma } from '../lib/prisma';
+import { EncryptionService } from '../utils/encryption';
 import { FileStorageService } from '../utils/fileStorage';
 import { notificationService } from './notificationService';
-
-import { prisma } from '../lib/prisma'; // Importa el cliente único
+import { io } from '../index'; // Import io for socket emissions
 
 export interface EmailAccount {
   id: string;
@@ -22,7 +20,9 @@ export interface EmailAccount {
 export class ImapService {
   private prisma = prisma;
   private connections: Map<string, ImapFlow> = new Map(); // Key: email address
+  private idleModeAccounts: Set<string> = new Set(); // Track accounts in IDLE mode
   private reconnectTimers: Map<string, NodeJS.Timeout> = new Map(); // Key: email address
+  private reconnectAttempts: Map<string, number> = new Map(); // Key: email address
   private maxReconnectAttempts = 5;
   private reconnectDelay = 5000; // 5 seconds
   private static instance: ImapService;
@@ -47,7 +47,7 @@ export class ImapService {
       // Check if connection already exists for this email
       const existingConnection = this.connections.get(account.email);
       if (existingConnection) {
-        console.log(`🔄 Reusing existing IMAP connection for: ${account.email}`);
+        console.log(`[IMAP] Reusing existing connection for account: ${account.email}`);
         return existingConnection;
       }
       
@@ -73,6 +73,7 @@ export class ImapService {
       client.on('close', () => {
         console.log(`IMAP connection closed for account: ${account.email}`);
         this.connections.delete(account.email); // Remove by email key
+        this.idleModeAccounts.delete(account.email); // Remove from IDLE set
         this.scheduleReconnect(account);
       });
 
@@ -111,6 +112,8 @@ export class ImapService {
     const client = this.connections.get(accountEmail);
     if (client) {
       try {
+        // Remove from IDLE set before disconnecting
+        this.idleModeAccounts.delete(accountEmail);
         await client.logout();
         this.connections.delete(accountEmail);
         console.log(`🔌 Disconnected from IMAP for account: ${accountEmail}`);
@@ -118,6 +121,7 @@ export class ImapService {
         console.error(`Error disconnecting from IMAP:`, error);
         // Force remove connection even if logout fails
         this.connections.delete(accountEmail);
+        this.idleModeAccounts.delete(accountEmail);
       }
     }
   }
@@ -128,11 +132,19 @@ export class ImapService {
       throw new Error('IMAP client not connected');
     }
 
+    // Check if IDLE mode is already active for this account
+    if (this.idleModeAccounts.has(account.email)) {
+      console.log(`🔄 IDLE mode already active for account: ${account.email}`);
+      return;
+    }
+
     try {
       await client.idle();
+      this.idleModeAccounts.add(account.email); // Mark IDLE mode as active
       console.log(`IDLE mode started for account: ${account.email}`);
     } catch (error) {
       console.error(`Failed to start IDLE mode:`, error);
+      this.idleModeAccounts.delete(account.email); // Remove from IDLE set on error
       throw error;
     }
   }
@@ -142,11 +154,20 @@ export class ImapService {
       const client = this.connections.get(account.email); // Use email as key
       if (!client) return;
 
+      // Ensure INBOX is selected before any operation
+      try {
+        await client.mailboxOpen('INBOX');
+        console.log(`📂 INBOX seleccionada para ${account.email}`);
+      } catch (mailboxError) {
+        console.error(`❌ Error seleccionando INBOX:`, mailboxError);
+        return;
+      }
+
       console.log('🔍 Debug message structure:', JSON.stringify(data));
 
-      // The 'exists' event gives us the total count, but we need the UID of the new message
+      // The 'exists' event gives us total count, but we need to UID of the new message
       // The new message will be at position 'count' (the latest message)
-      const newMessageUid = data.count; // The new message UID is the current total count
+      let newMessageUid = data.count; // The new message UID is the current total count
       
       // Fetch the actual new message using its UID
       let message;
@@ -193,10 +214,60 @@ export class ImapService {
         from: (message as any).envelope.from?.[0]?.address
       });
 
-      // Check if email already exists to avoid duplicates
+      // Validate UID and search by Message-ID if null
+      if (!newMessageUid) {
+        console.error('❌ UID is null, searching by Message-ID');
+        
+        try {
+          // Fallback: fetch recent messages and find matching (method that works)
+          const status = await client.status('INBOX', { messages: true });
+          const totalMessages = status.messages || 0;
+          const startRange = Math.max(1, totalMessages - 50);
+          
+          const recentMessages = [];
+          const iterator = client.fetch(`${startRange}:*`, { envelope: true }, { uid: true });
+          
+          for await (const msg of iterator) {
+            recentMessages.push(msg);
+          }
+
+          const matchingMessage = recentMessages.find(msg => 
+            msg.envelope && msg.envelope.messageId === (message as any).envelope.messageId
+          );
+
+          if (matchingMessage && matchingMessage.uid) {
+            newMessageUid = matchingMessage.uid;
+            console.log(`✅ Found UID by fallback search: ${newMessageUid}`);
+          } else {
+            console.error('❌ Could not find UID by fallback search, skipping email');
+            return;
+          }
+        } catch (searchError) {
+          console.error('❌ Error in fallback search:', searchError);
+          return;
+        }
+      }
+
+      // Final validation: Ensure UID is not null before proceeding
+      if (!newMessageUid) {
+        console.error('❌ UID is still null after all attempts, skipping email');
+        return; // Do not save email without UID
+      }
+
+      // Find ALL accounts that share this email address
+      const allSharedAccounts = await this.prisma.emailAccount.findMany({
+        where: { 
+          email: account.email,
+          isActive: true 
+        },
+        select: { id: true, userId: true, email: true }
+      });
+
+      console.log(`👥 Found ${allSharedAccounts.length} accounts sharing email: ${account.email}`);
+
+      // Check if email already exists for any of these accounts
       const existingEmail = await this.prisma.email.findFirst({
         where: {
-          accountId: account.id,
           messageId: (message as any).envelope.messageId
         }
       });
@@ -212,55 +283,149 @@ export class ImapService {
       // Only fetch full content if explicitly requested (lazy loading)
       // For new emails, we only store metadata initially
       
-      const emailData = {
-        accountId: account.id,
-        messageId: (message as any).envelope.messageId || `${newMessageUid}@${account.imapHost}`,
-        subject: (message as any).envelope.subject || '',
-        from: (message as any).envelope.from?.[0]?.address || '',
-        to: (message as any).envelope.to?.map((addr: any) => addr.address).join(', ') || '',
-        cc: (message as any).envelope.cc?.map((addr: any) => addr.address).join(', ') || '',
-        bodyText,
-        bodyHtml,
-        isRead: (message as any).flags.has('\\Seen'),
-        isStarred: (message as any).flags.has('\\Flagged'),
-        isDeleted: (message as any).flags.has('\\Deleted'),
-        folder: 'INBOX',
-        receivedAt: new Date((message as any).envelope.date || Date.now()),
-        sentAt: (message as any).envelope.date ? new Date((message as any).envelope.date) : null
-      };
-
-      const savedEmail = await this.prisma.email.create({
-        data: emailData
-      });
-
-      console.log('💾 Email saved to database:', savedEmail.id);
-
-      // Send real-time notification via Socket.io
-      io.to(`user-${account.userId}`).emit('new-email', {
-        email: savedEmail,
-        account: {
-          id: account.id,
-          email: account.email
+      // Save email for ALL accounts that share this email address
+      const savedEmails: any[] = [];
+      const processedAccountIds = new Set<string>(); // Prevent duplicates
+      
+      for (const sharedAccount of allSharedAccounts) {
+        // Skip if already processed this account
+        if (processedAccountIds.has(sharedAccount.id)) {
+          console.log(`⚠️ Account ${sharedAccount.id} already processed, skipping`);
+          continue;
         }
-      });
+        processedAccountIds.add(sharedAccount.id);
 
-      // Send push notification via FCM (async, non-blocking)
+        const emailData = {
+          accountId: sharedAccount.id,
+          uid: newMessageUid, // Asegurar que el UID se guarde
+          messageId: (message as any).envelope.messageId || `${newMessageUid}@${account.imapHost}`,
+          subject: (message as any).envelope.subject || '',
+          from: (message as any).envelope.from?.[0]?.address || '',
+          to: (message as any).envelope.to?.map((addr: any) => addr.address).join(', ') || '',
+          cc: (message as any).envelope.cc?.map((addr: any) => addr.address).join(', ') || '',
+          bodyText,
+          bodyHtml,
+          isRead: (message as any).flags.has('\\Seen'),
+          isStarred: (message as any).flags.has('\\Flagged'),
+          isDeleted: (message as any).flags.has('\\Deleted'),
+          folder: 'INBOX',
+          receivedAt: new Date((message as any).envelope.date || Date.now()),
+          sentAt: (message as any).envelope.date ? new Date((message as any).envelope.date) : null
+        };
+
+        let savedEmail;
+        try {
+          savedEmail = await this.prisma.email.upsert({
+            where: { messageId: emailData.messageId },
+            update: emailData,
+            create: emailData
+          });
+          console.log(`💾 Email saved to database for account ${sharedAccount.id}:`, savedEmail.id);
+          savedEmails.push(savedEmail);
+        } catch (error: any) {
+          // Handle P2002 Unique constraint failed
+          if (error.code === 'P2002' && error.meta?.target?.includes('messageId')) {
+            console.log(`⚠️ Email already exists for account ${sharedAccount.id}, ensuring correct account relationship`);
+            
+            // Find existing email and ensure it's linked to correct account
+            const existingEmail = await this.prisma.email.findFirst({
+              where: { messageId: emailData.messageId }
+            });
+            
+            if (existingEmail && existingEmail.accountId !== sharedAccount.id) {
+              // Create separate record for this account
+              savedEmail = await this.prisma.email.create({
+                data: { ...emailData, id: undefined } // Remove ID to create new record
+              });
+              console.log(`✅ Created additional email record for account ${sharedAccount.id}:`, savedEmail.id);
+              savedEmails.push(savedEmail);
+            } else {
+              savedEmail = existingEmail;
+              savedEmails.push(savedEmail);
+            }
+          } else {
+            console.error(`❌ Error saving email for account ${sharedAccount.id}:`, error);
+            continue; // Skip to next account
+          }
+        }
+      }
+
+      // Single notification batch to prevent duplicates
       setImmediate(async () => {
         try {
-          console.log('📱 Sending push notification for email:', savedEmail.id);
-          await notificationService.sendEmailNotification(account.userId, {
-            id: savedEmail.id,
-            subject: savedEmail.subject || '(Sin Asunto)',
-            from: savedEmail.from || 'Desconocido',
-            accountId: savedEmail.accountId
-          });
-          console.log('✅ Push notification sent successfully');
-        } catch (error) {
-          console.error('❌ Error sending push notification:', error);
+          console.log(`📢 Sending batch notifications for ${savedEmails.length} emails`);
+          
+          // Group notifications by account to avoid duplicates
+          const notificationsByAccount = new Map<string, any[]>();
+          
+          for (const savedEmail of savedEmails) {
+            const accountId = savedEmail.accountId;
+            if (!notificationsByAccount.has(accountId)) {
+              notificationsByAccount.set(accountId, []);
+            }
+            notificationsByAccount.get(accountId)!.push(savedEmail);
+          }
+
+          // Send one notification per account
+          for (const [accountId, emails] of notificationsByAccount) {
+            const roomName = `account_${accountId}`;
+            console.log(`📢 EMITIENDO A SALA: ${roomName} (ID: ${accountId})`);
+            console.log(`DEBUG: Sala ${roomName} tiene ${io.sockets.adapter.rooms.get(roomName)?.size || 0} usuarios`);
+            
+            // Send only the first email to avoid duplicates in the same account
+            io.to(roomName).emit('new_email', emails[0]);
+          }
+        } catch (notificationError) {
+          console.error(`❌ Error sending batch notifications:`, notificationError);
         }
       });
 
-      console.log(`New email saved and notified: ${savedEmail.id}`);
+      // Single push notification batch
+      setImmediate(async () => {
+        try {
+          console.log(`📱 Sending batch push notifications`);
+          
+          // Group push notifications by user to avoid duplicates
+          const notificationsByUser = new Map<string, any[]>();
+          
+          for (const sharedAccount of allSharedAccounts) {
+            const userId = sharedAccount.userId;
+            if (!notificationsByUser.has(userId)) {
+              notificationsByUser.set(userId, []);
+            }
+            
+            // Find the saved email for this account
+            const savedEmail = savedEmails.find(email => email.accountId === sharedAccount.id);
+            if (savedEmail) {
+              notificationsByUser.get(userId)!.push({
+                ...savedEmail,
+                targetUserId: userId
+              });
+            }
+          }
+
+          // Send one push notification per user
+          for (const [userId, emails] of notificationsByUser) {
+            if (emails.length > 0) {
+              const email = emails[0]; // Send only first email to avoid duplicates
+              console.log(`📱 Sending push notification to user ${userId}: ${email.id}`);
+              
+              await notificationService.sendEmailNotification(userId, {
+                id: email.id,
+                subject: email.subject || '(Sin Asunto)',
+                from: email.from || 'Desconocido',
+                accountId: email.accountId
+              });
+              
+              console.log(`✅ Push notification sent to user ${userId}`);
+            }
+          }
+        } catch (error) {
+          console.error(`❌ Error sending batch push notifications:`, error);
+        }
+      });
+
+      console.log(`✅ Email processed and saved for all ${allSharedAccounts.length} accounts sharing ${account.email}`);
     } catch (error) {
       console.error('Error handling new email:', error);
     }
@@ -377,24 +542,28 @@ export class ImapService {
             });
 
             if (!existingEmail) {
-              await this.prisma.email.create({
-                data: {
-                  accountId: account.id,
-                  uid: msg.uid,
-                  messageId: msg.envelope?.messageId || `${msg.uid}-${Date.now()}`,
-                  subject: msg.envelope?.subject || '(Sin Asunto)',
-                  from: msg.envelope?.from?.[0]?.address || 'desconocido',
-                  to: msg.envelope?.to?.map((addr: any) => addr.address).join(', ') || '',
-                  cc: msg.envelope?.cc?.map((addr: any) => addr.address).join(', ') || '',
-                  isRead: msg.flags?.includes('\\Seen') || false,
-                  isStarred: msg.flags?.includes('\\Flagged') || false,
-                  isDeleted: msg.flags?.includes('\\Deleted') || false,
-                  folder: 'INBOX',
-                  receivedAt: new Date(msg.envelope?.date || Date.now()),
-                  sentAt: msg.envelope?.date ? new Date(msg.envelope.date) : null,
-                  bodyText: null,
-                  bodyHtml: null
-                }
+              const emailData = {
+                accountId: account.id,
+                uid: msg.uid,
+                messageId: msg.envelope?.messageId || `${msg.uid}-${Date.now()}`,
+                subject: msg.envelope?.subject || '(Sin Asunto)',
+                from: msg.envelope?.from?.[0]?.address || 'desconocido',
+                to: msg.envelope?.to?.map((addr: any) => addr.address).join(', ') || '',
+                cc: msg.envelope?.cc?.map((addr: any) => addr.address).join(', ') || '',
+                isRead: msg.flags?.includes('\\Seen') || false,
+                isStarred: msg.flags?.includes('\\Flagged') || false,
+                isDeleted: msg.flags?.includes('\\Deleted') || false,
+                folder: 'INBOX',
+                receivedAt: new Date(msg.envelope?.date || Date.now()),
+                sentAt: msg.envelope?.date ? new Date(msg.envelope.date) : null,
+                bodyText: null,
+                bodyHtml: null
+              };
+
+              await this.prisma.email.upsert({
+                where: { messageId: emailData.messageId },
+                update: emailData,
+                create: emailData
               });
             }
           } catch (dbError: any) {
@@ -412,46 +581,209 @@ export class ImapService {
         });
 
         console.log(`✅ Sincronización finalizada.`);
+
+        // Emit initial sync complete event with recent emails
+        try {
+          console.log(`📢 Emitting initial_sync_complete for account: ${account.id}`);
+          
+          // Get the most recent 20 emails for this account
+          const recentEmails = await this.prisma.email.findMany({
+            where: {
+              accountId: account.id,
+              folder: 'INBOX',
+              isDeleted: false
+            },
+            include: {
+              account: {
+                select: {
+                  id: true,
+                  email: true,
+                  displayName: true
+                }
+              }
+            },
+            orderBy: { receivedAt: 'desc' },
+            take: 20
+          });
+
+          console.log(`📧 Found ${recentEmails.length} recent emails to send to UI`);
+
+          // Also get all accounts that share this email address
+          const allSharedAccounts = await this.prisma.emailAccount.findMany({
+            where: { 
+              email: account.email.toLowerCase(), 
+              isActive: true 
+            },
+            select: { id: true, userId: true }
+          });
+
+          // Emit to all accounts that share this email
+          for (const sharedAccount of allSharedAccounts) {
+            const roomName = `account_${sharedAccount.id}`;
+            
+            // Get emails for this specific shared account
+            const sharedAccountEmails = await this.prisma.email.findMany({
+              where: {
+                accountId: sharedAccount.id,
+                folder: 'INBOX',
+                isDeleted: false
+              },
+              include: {
+                account: {
+                  select: {
+                    id: true,
+                    email: true,
+                    displayName: true
+                  }
+                }
+              },
+              orderBy: { receivedAt: 'desc' },
+              take: 20
+            });
+
+            console.log(`📢 Emitting initial_sync_complete to room: ${roomName} with ${sharedAccountEmails.length} emails`);
+            
+            io.to(roomName).emit('initial_sync_complete', {
+              accountId: sharedAccount.id,
+              email: account.email,
+              emails: sharedAccountEmails,
+              total: sharedAccountEmails.length,
+              timestamp: new Date().toISOString()
+            });
+          }
+
+          console.log(`✅ initial_sync_complete events sent to all ${allSharedAccounts.length} shared accounts`);
+        } catch (emitError) {
+          console.error('❌ Error emitting initial_sync_complete:', emitError);
+        }
       } catch (error) {
         console.error('❌ Error crítico en syncEmails:', error);
-      } finally {
-        if (connectionOpenedForSync && client) {
-          await client.logout();
-          this.connections.delete(account.id);
-        }
       }
-    }
-
-  getActiveConnections(): string[] {
-    return Array.from(this.connections.keys());
   }
 
-  async getEmailContent(accountId: string, messageId: string): Promise<{ bodyText: string | null; bodyHtml: string | null; attachments?: any[] } | null> {
-    let client = this.connections.get(accountId);
-    let connectionOpenedForContent = false;
+  private handleConnectionError(account: EmailAccount, error: Error): void {
+    console.error(`❌ IMAP connection error for ${account.email}:`, error.message);
+    
+    // Remove broken connection by email key
+    this.connections.delete(account.email);
+    
+    // Remove from IDLE set since connection is broken
+    this.idleModeAccounts.delete(account.email);
+    
+    // Schedule reconnection
+    this.scheduleReconnect(account);
+  }
 
+  private scheduleReconnect(account: EmailAccount): void {
+    const accountKey = account.email; // Use email as key
+    
+    // Clear existing timer for this account
+    const existingTimer = this.reconnectTimers.get(accountKey);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.reconnectTimers.delete(accountKey);
+    }
+
+    // Don't reconnect if we've exceeded max attempts
+    const reconnectAttempts = this.reconnectAttempts.get(accountKey) || 0;
+    if (reconnectAttempts >= this.maxReconnectAttempts) {
+      console.error(`❌ Max reconnection attempts (${this.maxReconnectAttempts}) exceeded for account: ${account.email}`);
+      return;
+    }
+
+    // Schedule reconnection with exponential backoff
+    const delay = this.reconnectDelay * Math.pow(2, reconnectAttempts);
+    console.log(`🔄 Scheduling reconnection for ${account.email} in ${delay}ms (attempt ${reconnectAttempts + 1}/${this.maxReconnectAttempts})`);
+
+    const timer = setTimeout(async () => {
+      try {
+        console.log(`🔄 Attempting to reconnect account: ${account.email}`);
+        
+        // Increment attempt counter
+        this.reconnectAttempts.set(accountKey, reconnectAttempts + 1);
+        
+        // Attempt to reconnect
+        await this.connectAccount(account);
+        
+        // If successful, reset attempt counter and start IDLE
+        this.reconnectAttempts.set(accountKey, 0);
+        this.reconnectTimers.delete(accountKey);
+        
+        console.log(`✅ Successfully reconnected account: ${account.email}`);
+        
+        // Start IDLE mode after successful reconnection
+        await this.startIdleMode(account);
+        
+      } catch (error) {
+        console.error(`❌ Reconnection failed for ${account.email}:`, error);
+        // Schedule another reconnection attempt
+        this.scheduleReconnect(account);
+      }
+    }, delay);
+
+    this.reconnectTimers.set(accountKey, timer);
+  }
+
+  async getEmailContent(accountId: string, emailId: string): Promise<{ bodyText: string | null; bodyHtml: string | null; attachments?: any[] } | null> {
+    console.log('[DEBUG] Buscando emailId en DB:', emailId);
+    console.log('ID RECIBIDO:', emailId);
+    console.log('ACCOUNT ID RECIBIDO:', accountId, typeof accountId);
+    
     try {
-      // Get account details from database
-      const account = await this.prisma.emailAccount.findFirst({
-        where: { id: accountId },
-        select: {
-          id: true,
-          email: true,
-          imapHost: true,
-          imapPort: true,
-          imapSecure: true,
-          emailUser: true,
-          emailPass: true
-        }
+      console.log('Buscando específicamente ID:', emailId);
+      
+      // Search for email globally by ID - no userId restrictions, no includes
+      const emailRecord = await this.prisma.email.findFirst({
+        where: { id: emailId }
       });
 
-      if (!account) {
-        throw new Error('Account not found');
+      if (!emailRecord || !emailRecord.uid) {
+        console.log(`❌ Email not found in database: ${emailId}`);
+        
+        // Log available emails for debugging
+        const availableEmails = await this.prisma.email.findMany({
+          select: { id: true, messageId: true, subject: true },
+          take: 5
+        });
+        console.log('[DEBUG] Available emails in DB:', availableEmails.map(e => ({ id: e.id, messageId: e.messageId, subject: e.subject })));
+        
+        throw new Error('Email not found in database');
       }
+
+      console.log('✅ Email encontrado:', { 
+        id: emailRecord.id, 
+        messageId: emailRecord.messageId, 
+        uid: emailRecord.uid,
+        accountId: emailRecord.accountId
+      });
+
+      // Convert accountId to string and use email's accountId for connection
+      const actualAccountId = String(accountId);
+      const emailAccountId = emailRecord.accountId;
+
+      console.log('🔍 Using account:', { 
+        requested: actualAccountId, 
+        emailAccount: emailAccountId,
+        match: actualAccountId === emailAccountId
+      });
+
+      // Get connection using email's accountId
+      let client = this.connections.get(emailAccountId);
+      let connectionOpenedForContent = false;
 
       // Auto-connect if not connected
       if (!client) {
-        console.log(`🔌 Auto-connecting for content: ${account.email}`);
+        console.log(`🔌 Auto-connecting for content: ${emailAccountId}`);
+        
+        // Get account details separately
+        const account = await this.prisma.emailAccount.findFirst({
+          where: { id: emailAccountId }
+        });
+        
+        if (!account) {
+          throw new Error('Account not found for email');
+        }
+        
         const emailAccount: EmailAccount = {
           id: account.id,
           email: account.email,
@@ -467,20 +799,9 @@ export class ImapService {
         connectionOpenedForContent = true;
       }
 
-      // Get email UID from database instead of parsing messageId
-      const emailRecord = await this.prisma.email.findFirst({
-        where: { messageId },
-        select: { uid: true, accountId: true, id: true }
-      });
+      console.log(`🔍 Debug: emailId=${emailId}, messageId=${emailRecord.messageId}, db uid=${emailRecord.uid}`);
 
-      if (!emailRecord || !emailRecord.uid) {
-        console.log(`❌ Email not found in database: ${messageId}`);
-        throw new Error('Email not found in database');
-      }
-
-      console.log(`🔍 Debug: messageId=${messageId}, db uid=${emailRecord.uid}`);
-
-      // Fetch the specific message with source using real UID from DB
+      // Fetch specific message with source using real UID from DB
       const message = await client.fetchOne(emailRecord.uid, { source: true }, { uid: true });
       
       if (!message || !message.source) {
@@ -500,12 +821,12 @@ export class ImapService {
         }
       });
 
-      console.log(`✅ Updated email content in DB: ${messageId}`);
+      console.log(`✅ Updated email content in DB: ${emailId}`);
       
       // Process attachments if any
       const attachments = [];
       if (parsed.attachments && parsed.attachments.length > 0) {
-        console.log(`📎 Processing ${parsed.attachments.length} attachments for message: ${messageId}`);
+        console.log(`📎 Processing ${parsed.attachments.length} attachments for message: ${emailId}`);
         
         for (const attachment of parsed.attachments) {
           if (attachment.filename && attachment.content) {
@@ -544,7 +865,7 @@ export class ImapService {
         }
       }
       
-      console.log(`✅ Retrieved content for message: ${messageId}`);
+      console.log(`✅ Retrieved content for message: ${emailId}`);
       
       return {
         bodyText: parsed.text || null,
@@ -555,65 +876,6 @@ export class ImapService {
     } catch (error) {
       console.error(`❌ Failed to get email content:`, error);
       return null;
-    } finally {
-      // Close connection only if we opened it for this operation
-      if (connectionOpenedForContent && client) {
-        try {
-          console.log(`🔌 Closing temporary connection for content retrieval`);
-          await client.logout();
-          this.connections.delete(accountId);
-        } catch (closeError) {
-          console.error('Error closing temporary connection:', closeError);
-        }
-      }
     }
-  }
-
-  private handleConnectionError(account: EmailAccount, error: Error): void {
-    console.error(`❌ IMAP connection error for ${account.email}:`, error.message);
-    
-    // Remove broken connection by email key
-    this.connections.delete(account.email);
-    
-    // Schedule reconnection
-    this.scheduleReconnect(account);
-  }
-
-  private scheduleReconnect(account: EmailAccount, attempt: number = 1): void {
-    // Clear any existing timer
-    const existingTimer = this.reconnectTimers.get(account.email);
-    if (existingTimer) {
-      clearTimeout(existingTimer);
-    }
-
-    if (attempt > this.maxReconnectAttempts) {
-      console.error(`🚫 Max reconnection attempts reached for ${account.email}`);
-      return;
-    }
-
-    const delay = this.reconnectDelay * attempt; // Exponential backoff
-    console.log(`⏰ Scheduling reconnection for ${account.email} in ${delay/1000}s (attempt ${attempt}/${this.maxReconnectAttempts})`);
-
-    const timer = setTimeout(async () => {
-      try {
-        console.log(`🔄 Attempting to reconnect ${account.email}...`);
-        await this.connectAccount(account);
-        await this.startIdleMode(account);
-        console.log(`✅ Successfully reconnected ${account.email}`);
-      } catch (error) {
-        console.error(`❌ Reconnection failed for ${account.email}:`, error);
-        this.scheduleReconnect(account, attempt + 1);
-      }
-    }, delay);
-
-    this.reconnectTimers.set(account.email, timer);
-  }
-
-  async disconnectAll(): Promise<void> {
-    const disconnectPromises = Array.from(this.connections.keys()).map(accountEmail => 
-      this.disconnectAccount(accountEmail)
-    );
-    
-    await Promise.all(disconnectPromises);
   }
 }

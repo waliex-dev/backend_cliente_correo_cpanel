@@ -33,12 +33,42 @@ const imapService = ImapService.getInstance();
 const pubClient = createClient({ url: process.env.REDIS_URL || 'redis://localhost:6379' });
 const subClient = pubClient.duplicate();
 
+// Add error handlers to prevent process crash
+pubClient.on('error', (err) => {
+  console.error('Redis PubClient Error:', err);
+  // Don't crash the process, just log the error
+});
+
+subClient.on('error', (err) => {
+  console.error('Redis SubClient Error:', err);
+  // Don't crash the process, just log the error
+});
+
+// Add connection handlers for debugging
+pubClient.on('connect', () => {
+  console.log('Redis PubClient connected');
+});
+
+subClient.on('connect', () => {
+  console.log('Redis SubClient connected');
+});
+
+pubClient.on('ready', () => {
+  console.log('Redis PubClient ready');
+});
+
+subClient.on('ready', () => {
+  console.log('Redis SubClient ready');
+});
+
 const io = new Server(server, {
   cors: {
     origin: process.env.FRONTEND_URL || 'http://localhost:3000',
-    methods: ['GET', 'POST'],
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
     credentials: true
-  }
+  },
+  pingTimeout: 60000
 });
 
 // Middleware
@@ -46,6 +76,8 @@ app.use(helmet());
 app.use(compression());
 app.use(cors({
   origin: process.env.FRONTEND_URL || 'http://localhost:3000',
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
   credentials: true
 }));
 app.use(express.json({ limit: '10mb' }));
@@ -85,6 +117,19 @@ io.on('connection', (socket) => {
     console.log(`User ${userId} joined room`);
   });
 
+  socket.on('join_account_room', (data: any) => {
+    const idToJoin = typeof data === 'string' ? data : data.accountId;
+    const roomName = `account_${idToJoin}`;
+    socket.join(roomName);
+    
+    // Enhanced logging for debugging
+    console.log(`DEBUG: Usuario ${data?.userId || 'unknown'} unido a sala: account_${idToJoin}`);
+    console.log(`Socket ${socket.id} uniéndose a sala ${roomName}`);
+    console.log(`Sala final generada: account_${idToJoin}`);
+    console.log(`Data recibida:`, JSON.stringify(data));
+    console.log(`Usuarios en sala ${roomName}:`, io.sockets.adapter.rooms.get(roomName)?.size || 0);
+  });
+
   socket.on('disconnect', () => {
     console.log(`Client disconnected: ${socket.id}`);
   });
@@ -95,6 +140,7 @@ app.use(errorHandler);
 
 // Start server
 const PORT = process.env.PORT || 3001;
+const HOST = process.env.HOST || '0.0.0.0';
 
 async function startServer() {
   try {
@@ -102,24 +148,28 @@ async function startServer() {
     await FileStorageService.initializeUploads();
     console.log('Uploads directory initialized');
 
-    // Connect to Redis
-    await pubClient.connect();
-    await subClient.connect();
-    console.log('Connected to Redis');
+    // Try to connect to Redis (optional for development)
+    try {
+      await pubClient.connect();
+      await subClient.connect();
+      console.log('✅ Connected to Redis');
+    } catch (redisError: any) {
+      console.warn('⚠️ Redis connection failed, continuing without Redis:', redisError?.message || redisError);
+      console.warn('⚠️ Socket.io will work in single-server mode only');
+      
+      // Continue without Redis adapter
+      io.adapter(createAdapter(null, null));
+    }
 
     // Start server immediately
-    server.listen(PORT, () => {
-      console.log(`Server running on port ${PORT}`);
+    server.listen(Number(PORT), HOST, () => {
+      console.log(`Server running on ${HOST}:${PORT}`);
       console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
+      console.log(`CORS enabled for: ${process.env.FRONTEND_URL || 'http://localhost:3000'}`);
+      console.log(`Redis status: ${pubClient.isOpen ? 'Connected' : 'Disconnected (single-server mode)'}`);
     });
-
-    // Initialize IMAP connections after server starts (non-blocking)
-    initializeImapConnections().catch(error => {
-      console.error('❌ Error initializing IMAP connections:', error);
-    });
-
   } catch (error) {
-    console.error('Failed to start server:', error);
+    console.error('❌ Failed to start server:', error);
     process.exit(1);
   }
 }
@@ -147,8 +197,20 @@ async function initializeImapConnections() {
 
     console.log(`📧 Found ${emailAccounts.length} active email accounts`);
 
-    // Connect to each account and start IDLE mode using Promise.allSettled for non-blocking startup
-    const connectionPromises = emailAccounts.map(async (account) => {
+    // Group accounts by email to avoid duplicates
+    const uniqueAccounts = new Map<string, typeof emailAccounts[0]>();
+    emailAccounts.forEach(account => {
+      if (!uniqueAccounts.has(account.email)) {
+        uniqueAccounts.set(account.email, account);
+      } else {
+        console.log(`🔄 Skipping duplicate account: ${account.email}`);
+      }
+    });
+
+    console.log(`📧 Processing ${uniqueAccounts.size} unique email accounts`);
+
+    // Connect to each unique account and start IDLE mode using Promise.allSettled for non-blocking startup
+    const connectionPromises = Array.from(uniqueAccounts.values()).map(async (account) => {
       try {
         console.log(`🔌 Connecting to IMAP for account: ${account.email}`);
         

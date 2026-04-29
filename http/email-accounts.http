@@ -1,7 +1,6 @@
 ### Email Accounts API Endpoints
 @baseUrl = http://localhost:3001/api
-@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtazJ1eGVncTAwMDB3ZnFxZG9vM3M0ZXEiLCJlbWFpbCI6ImF1cGFydHRAZ21haWwuY29tIiwiaWF0IjoxNzY3NzIwMTM2LCJleHAiOjE3NjgzMjQ5MzZ9.XsUYZay523rFYuaTjO00LayUyeccfVa8N6dY22N25FE
-
+@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImNtazBsMmh0NzAwMDAxMTBjYzBhdGw3bHUiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJpYXQiOjE3Njc5Mjg2MzMsImV4cCI6MTc2ODUzMzQzM30.VzkUfrAewp09GmSI5PeuEvs6v9SZcGaTgPQGaWdVrnw
 ### Get All Email Accounts
 GET {{baseUrl}}/account/
 Authorization: Bearer {{token}}
@@ -14,13 +13,13 @@ Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
-  "email": "soporte@waliex.com",
-  "displayName": "Soporte Waliex",
+  "email": "no-reply@waliex.com",
+  "displayName": "NOREPLY Waliex",
   "imapHost": "mail.waliex.com",
   "imapPort": 993,
   "imapSecure": true,
-  "emailUser": "soporte@waliex.com",
-  "emailPass": "Soporte/walieX/20",
+  "emailUser": "no-reply@waliex.com",
+  "emailPass": "interno/waliex93",
   "smtpHost": "mail.waliex.com",
   "smtpPort": 587,
   "smtpSecure": true
